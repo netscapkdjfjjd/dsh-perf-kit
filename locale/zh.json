@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "性能工具箱",
+    "description": "DeepSeek Harness 的可逆前端减负插件：为屏外会话行和长消息内容延后排版，按帧率分级暂停装饰动效、动态壁纸和页面动画以降低 GPU 开销，并提供实时读数。它不会阻止 React 创建或持有聊天节点，不保证满帧，且依赖部分第三方挂件的 DOM 约定；详见 README 的限制说明。",
+    "detail": "docs/DETAIL.md"
+  }
+}

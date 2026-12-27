@@ -1,0 +1,50 @@
+{
+  "name": "dsh-perf-kit",
+  "version": "0.5.1",
+  "description": "Reversible frontend relief for DeepSeek Harness: deferred layout for off-screen rows and Markdown blocks, live readouts, and tiered pausing of decorative motion and animated wallpaper during frame drops. Does not stop React from creating or retaining chat nodes.",
+  "license": "MIT",
+  "author": "netscapkdjfjjd",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/netscapkdjfjjd/dsh-perf-kit.git"
+  },
+  "homepage": "https://github.com/netscapkdjfjjd/dsh-perf-kit#readme",
+  "bugs": {
+    "url": "https://github.com/netscapkdjfjjd/dsh-perf-kit/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "performance",
+    "accessibility"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  }
+}

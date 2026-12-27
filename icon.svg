@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Performance kit">
+  <rect width="256" height="256" rx="56" fill="#1b1f26"/>
+  <path d="M56 172a72 72 0 0 1 144 0" fill="none" stroke="#4d7cfe" stroke-width="16" stroke-linecap="round"/>
+  <path d="M128 172 178 104" fill="none" stroke="#e6e8eb" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="128" cy="172" r="12" fill="#e6e8eb"/>
+  <circle cx="128" cy="172" r="34" fill="none" stroke="#4d7cfe" stroke-width="6" opacity="0.45"/>
+  <rect x="52" y="196" width="152" height="10" rx="5" fill="#2f3540"/>
+  <rect x="52" y="196" width="104" height="10" rx="5" fill="#4d7cfe"/>
+</svg>
