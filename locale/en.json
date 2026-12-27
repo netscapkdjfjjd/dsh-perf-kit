@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Performance kit",
-    "description": "Reversible frontend relief for DeepSeek Harness: defers layout for off-screen rows and Markdown blocks, steps down decorative motion and animated wallpaper when frame rate drops, and shows live readouts. It does not stop React from creating or retaining chat nodes, does not guarantee 60 fps, and relies on DOM conventions of some third-party widgets. See the README for limits.",
+    "description": "Reversible rendering aids through official DeepSeek Harness slots: off-screen chat rows, long-message blocks and code fences, automatic low-FPS motion relief, local diagnostics, plus an opt-in lightweight plain-text conversation view in its own tab. It never replaces official views; unknown releases, host changes or unavailable slots fall back automatically. Zero host-node edits, no speed-up promise and no replacement for official implementations.",
     "detail": "docs/DETAIL.md"
   }
 }
