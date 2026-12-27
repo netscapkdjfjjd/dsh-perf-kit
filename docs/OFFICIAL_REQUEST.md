@@ -1,6 +1,6 @@
 # 向 DSH 官方请求：给长会话真正的行级减载能力
 
-> 本文件是提交给 DeepSeek Harness 官方社区的请求正文副本。讨论地址：[OFFICIAL_DISCUSSION_URL]。
+> 本文件是提交给 DeepSeek Harness 官方社区的请求正文副本。官方 Ideas 讨论：[#16695 · 为长会话提供真正的行级虚拟化 / 可卸载渲染能力](https://github.com/deepseek-ai/deepseek-harness/discussions/16695)。
 
 ## 一句话请求
 
