@@ -10,10 +10,6 @@
  *  - a low-FPS relief controller sets an attribute on the plugin wrapper; a
  *    `:has()`-scoped rule then pauses non-essential CSS motion and restores it
  *    on recovery.
- *  - an opt-in lightweight view registers its own `conversation.view` tab and
- *    its own plain-text conversation target through the official registries.
- *    It never subscribes to Chat/Trajectory's target and never replaces the
- *    official renderer; leaving the tab returns to the untouched official UI.
  * No host node is edited, cloned or replaced. Disabled wrappers use
  * `display: contents`, so toggling does not remount the host subtree.
  *
@@ -35,18 +31,13 @@ window.__ModuleLoader__.load({
     }
 
     const NS = 'dsh-perf-kit';
-    const VERSION = '0.9.0';
+    const VERSION = '0.9.1';
     const OPTIONS_KEY = 'dsh-perf-kit.options.v3';
     const LEGACY_OPTIONS_KEY = 'dsh-perf-kit.options.v2';
     const STYLE_ID = NS + '/client.css';
     const FENCE_SLOT = 'conversation.chat.markdown.fence';
     const FRAME_SLOT = 'conversation.hero.frame';
     const DOCK_SLOT = 'conversation.composer.dock';
-    const VIEW_SLOT = 'conversation.view';
-    const LITE_TARGET = 'perf-kit-lite';
-    const LITE_TEXT_LIMIT = 20000;
-    const LITE_TOOL_LIMIT = 800;
-    const LITE_ERROR_LIMIT = 800;
 
     // Fail closed. Add a version here only after reviewing that release's
     // fence slot and verifying the wrapper against it.
@@ -86,27 +77,6 @@ window.__ModuleLoader__.load({
         'panel.reliefCalm': '自动减负：已暂停非关键动效',
         'panel.reset': '恢复推荐设置',
         'panel.note': '仅在已验证版本启用；停用时包装器为 display:contents。自动减负不改 DOM、不操作视频或壁纸文件，恢复后即撤销。',
-        'lite.tab': '轻量',
-        'lite.region': '轻量对话',
-        'lite.title': '轻量视图',
-        'lite.subtitle': '纯文本 · 独立渲染，不改官方对话',
-        'lite.count': '{count} 条',
-        'lite.empty': '还没有可显示的消息。',
-        'lite.unavailable': '轻量视图暂时无法连接当前会话。',
-        'lite.inactive': '当前版本未通过验证，轻量视图已自动停用；官方视图不受影响。',
-        'lite.you': '你',
-        'lite.assistant': 'DSH',
-        'lite.nonText': '（非文本消息）',
-        'lite.thinking': '正在思考…',
-        'lite.reasoningLive': '思考中',
-        'lite.reasoningDone': '思考过程已折叠',
-        'lite.streaming': '正在输出',
-        'lite.interrupted': '已中断',
-        'lite.tool': '工具',
-        'lite.toolRunning': '运行中',
-        'lite.toolDone': '完成',
-        'lite.toolFailed': '失败',
-        'lite.error': '运行错误',
         'metric.fps': '帧率',
         'metric.longTasks': '长任务（30 秒）',
         'metric.cls': '布局偏移（CLS）',
@@ -139,27 +109,6 @@ window.__ModuleLoader__.load({
         'panel.reliefCalm': 'Relief: non-essential motion paused',
         'panel.reset': 'Restore recommended settings',
         'panel.note': 'Enabled only on a verified release; disabled wrappers use display:contents. Relief edits no DOM and does not control video or wallpaper files; it is undone on recovery.',
-        'lite.tab': 'Lite',
-        'lite.region': 'Lightweight conversation',
-        'lite.title': 'Lightweight view',
-        'lite.subtitle': 'Plain text · separate renderer, official chat untouched',
-        'lite.count': '{count} rows',
-        'lite.empty': 'Nothing to show yet.',
-        'lite.unavailable': 'The lightweight view cannot reach this conversation right now.',
-        'lite.inactive': 'This release is not verified, so the lightweight view is disabled. Official views are unaffected.',
-        'lite.you': 'You',
-        'lite.assistant': 'DSH',
-        'lite.nonText': '(non-text message)',
-        'lite.thinking': 'Thinking…',
-        'lite.reasoningLive': 'Thinking',
-        'lite.reasoningDone': 'Reasoning folded',
-        'lite.streaming': 'Streaming',
-        'lite.interrupted': 'Interrupted',
-        'lite.tool': 'Tool',
-        'lite.toolRunning': 'Running',
-        'lite.toolDone': 'Done',
-        'lite.toolFailed': 'Failed',
-        'lite.error': 'Run error',
         'metric.fps': 'Frame rate',
         'metric.longTasks': 'Long tasks (30 s)',
         'metric.cls': 'Layout shift (CLS)',
@@ -427,26 +376,6 @@ window.__ModuleLoader__.load({
       '.dpk-frame[data-dpk-active="1"][data-dpk-blocks="1"] [data-chat-flow-key] [class*="markdown"] > :is(p,pre,table,blockquote,ul,ol,h1,h2,h3,h4,h5,h6,figure,dl,details){content-visibility:auto;contain-intrinsic-block-size:auto 40px}',
       '.dpk-frame[data-dpk-active="1"][data-dpk-blocks="1"] [data-chat-flow-key] [class*="markdown"] :is(ul,ol) > li{content-visibility:auto;contain-intrinsic-block-size:auto 28px}',
       '.dpk-fence[data-dpk-active="1"]{content-visibility:auto;contain-intrinsic-block-size:auto 160px;overflow-clip-margin:8px}',
-      // Lightweight view: only the plugin's own DOM. No selector reaches into
-      // official chat, Markdown, code fences, media or other conversation views.
-      '.dpk-lite{display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden;background:var(--dsw-alias-bg-base,var(--dsw-alias-bg-layer-1,transparent));color:var(--dsw-alias-label-primary,#e6e8eb);font-family:var(--dsw-font-family,system-ui);font-size:var(--dsh-content-font-size,14px);line-height:1.65}',
-      '.dpk-lite-bar{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 18px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.18));background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.04))}',
-      '.dpk-lite-bar-text{display:flex;flex-direction:column;min-width:0}',
-      '.dpk-lite-title{font-size:13px;font-weight:600}',
-      '.dpk-lite-sub{font-size:11px;color:var(--dsw-alias-label-tertiary,#8a8f98)}',
-      '.dpk-lite-count{flex:0 0 auto;font-size:11px;color:var(--dsw-alias-label-tertiary,#8a8f98);font-variant-numeric:tabular-nums}',
-      '.dpk-lite-list{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:10px 18px 24px;scrollbar-gutter:stable}',
-      '.dpk-lite-row{content-visibility:auto;contain-intrinsic-block-size:auto 96px;padding:11px 0;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.14));overflow-wrap:anywhere}',
-      '.dpk-lite-row:last-child{border-bottom:0}',
-      '.dpk-lite-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;margin-bottom:4px;font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary,#9aa1ab)}',
-      '.dpk-lite-user .dpk-lite-head{color:var(--dsw-alias-state-business-primary,#6ea8fe)}',
-      '.dpk-lite-meta{font-weight:400;font-size:11px;color:var(--dsw-alias-label-tertiary,#8a8f98)}',
-      '.dpk-lite-text{margin:0;white-space:pre-wrap;word-break:break-word;font:inherit;color:var(--dsw-alias-label-primary,#e6e8eb)}',
-      '.dpk-lite-muted{font-size:12px;color:var(--dsw-alias-label-tertiary,#8a8f98)}',
-      '.dpk-lite-caret{display:inline-block;margin-left:2px;color:var(--dsw-alias-state-business-primary,#6ea8fe)}',
-      '.dpk-lite-preview{margin:5px 0 0;padding:6px 8px;border-radius:var(--dsw-radius-sm,6px);background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.07));white-space:pre-wrap;word-break:break-word;font-family:var(--dsw-font-mono,ui-monospace,monospace);font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary,#9aa1ab)}',
-      '.dpk-lite-tool[data-status="error"] .dpk-lite-head,.dpk-lite-error .dpk-lite-head{color:var(--dsw-alias-state-warn-primary,#e0a35c)}',
-      '.dpk-lite-empty{padding:24px 18px;font-size:12px;color:var(--dsw-alias-label-tertiary,#8a8f98)}',
     ].join('\n');
 
     // Low-FPS relief is attribute-owned and scoped to descendants of the
@@ -844,430 +773,6 @@ window.__ModuleLoader__.load({
         open ? h(PerfPanel, { t, monitor, runtime, anchorRef: pillRef, onClose: () => setOpen(false) }) : null);
     }
 
-    // ------------------------------------------------------ lightweight view ---
-    // The lite view is a separate official `conversation.view` tab. It owns a
-    // private view target, its own event definitions and its own DOM. It never
-    // subscribes to, wraps, replaces or reads from the official Chat or
-    // Trajectory targets, so the official renderers keep their own lifecycle.
-
-    function liteClip(value, limit) {
-      const text = typeof value === 'string' ? value : '';
-      return text.length > limit ? text.slice(0, limit) + '\u2026' : text;
-    }
-
-    function liteRawText(content, separator) {
-      if (typeof content === 'string') return content;
-      if (!Array.isArray(content)) return '';
-      const parts = [];
-      for (const block of content) {
-        if (block && block.type === 'text' && typeof block.text === 'string') parts.push(block.text);
-      }
-      return parts.join(separator);
-    }
-
-    function liteHasReasoning(content) {
-      return Array.isArray(content) && content.some((block) => (
-        block && (block.type === 'reasoning' || block.type === 'thinking')
-      ));
-    }
-
-    function liteErrorText(value) {
-      if (!value) return '';
-      if (typeof value === 'string') return value;
-      if (typeof value.message === 'string' && value.message) return value.message;
-      if (value.error) return liteErrorText(value.error);
-      try { return JSON.stringify(value); } catch (error) { return String(value); }
-    }
-
-    function liteAssistantBase(event) {
-      const data = event.data || {};
-      return {
-        kind: 'assistant',
-        turn: typeof data.turn === 'number' ? data.turn : 0,
-        step: typeof data.step === 'number' ? data.step : 0,
-        seq: event.seq,
-        blocks: [],
-        reasoning: false,
-        done: false,
-        interrupted: false,
-      };
-    }
-
-    function liteAppendText(blocks, index, delta) {
-      if (typeof delta !== 'string' || !delta) return blocks;
-      const previous = blocks[index];
-      if (previous && previous.kind === 'text' && previous.truncated) return blocks;
-      const base = previous && previous.kind === 'text' ? previous.text : '';
-      const room = Math.max(0, LITE_TEXT_LIMIT - base.length);
-      let text = base;
-      let truncated = false;
-      if (delta.length > room) {
-        text += delta.slice(0, room) + '\u2026';
-        truncated = true;
-      } else {
-        text += delta;
-      }
-      const next = blocks.slice();
-      next[index] = { kind: 'text', text, truncated };
-      return next;
-    }
-
-    function reduceLiteAssistant(state, event) {
-      const type = event && event.type;
-      const data = (event && event.data) || {};
-      if (type === 'step/start') return state || liteAssistantBase(event);
-      if (type === 'assistant/message') {
-        const message = data.message || {};
-        const content = message.content;
-        const base = liteAssistantBase(event);
-        const text = liteRawText(content, '\n\n');
-        return {
-          ...base,
-          seq: state ? state.seq : event.seq,
-          blocks: text.trim() ? [{ kind: 'text', text: liteClip(text, LITE_TEXT_LIMIT), truncated: text.length > LITE_TEXT_LIMIT }] : [],
-          reasoning: liteHasReasoning(content),
-          done: true,
-          interrupted: data.interrupted === true || message.interrupted === true,
-        };
-      }
-      let next = state || liteAssistantBase(event);
-      if (type === 'step/end') {
-        return next.done ? next : { ...next, done: true, interrupted: true };
-      }
-      if (type !== 'assistant/live-chunk') return next;
-      const chunk = data.chunk;
-      if (!chunk || typeof chunk.type !== 'string') return next;
-      const index = Number.isInteger(chunk.index) && chunk.index >= 0 ? chunk.index : 0;
-      if (chunk.type === 'block-start') {
-        if (chunk.blockType === 'reasoning' || chunk.blockType === 'thinking') {
-          return next.reasoning ? next : { ...next, reasoning: true };
-        }
-        return next;
-      }
-      if (chunk.type === 'reasoning-delta') {
-        return next.reasoning ? next : { ...next, reasoning: true };
-      }
-      if (chunk.type === 'text-delta') {
-        const blocks = liteAppendText(next.blocks, index, chunk.text);
-        return blocks === next.blocks ? next : { ...next, blocks };
-      }
-      return next;
-    }
-
-    function liteAssistantData(state) {
-      if (!state) return null;
-      const text = state.blocks
-        .filter((block) => block && block.kind === 'text' && block.text)
-        .map((block) => block.text)
-        .join('\n\n');
-      const visible = text.trim().length > 0;
-      if (state.done && !visible && !state.reasoning) return null;
-      return {
-        kind: 'assistant',
-        seq: state.seq,
-        text: visible ? text : '',
-        reasoning: !!state.reasoning,
-        streaming: !state.done,
-        interrupted: !!state.interrupted,
-      };
-    }
-
-    function liteToolBase(event) {
-      const data = event.data || {};
-      return {
-        kind: 'tool',
-        seq: event.seq,
-        callId: data.callId === undefined || data.callId === null ? '' : String(data.callId),
-        name: liteClip(String(data.name || ''), 80),
-        status: 'running',
-        preview: '',
-      };
-    }
-
-    function reduceLiteTool(state, event) {
-      const data = event.data || {};
-      if (event.type === 'tool/call') {
-        const base = state || liteToolBase(event);
-        const name = liteClip(String(data.name || ''), 80);
-        return name && name !== base.name ? { ...base, name } : base;
-      }
-      if (event.type !== 'tool/result') return state || liteToolBase(event);
-      const message = data.message || {};
-      const source = message.source || {};
-      const callId = source.callId !== undefined && source.callId !== null
-        ? String(source.callId)
-        : (state ? state.callId : '');
-      const base = state || { ...liteToolBase(event), callId };
-      let status = message.isError ? 'error' : 'done';
-      let preview = '';
-      if (data.error) {
-        status = 'error';
-        preview = liteClip(liteErrorText(data.error), LITE_TOOL_LIMIT);
-      } else {
-        preview = liteClip(liteRawText(message.content, '\n'), LITE_TOOL_LIMIT);
-      }
-      return { ...base, callId, status, preview };
-    }
-
-    function liteToolData(state) {
-      if (!state) return null;
-      return {
-        kind: 'tool',
-        seq: state.seq,
-        callId: state.callId,
-        name: state.name,
-        status: state.status,
-        preview: state.preview,
-      };
-    }
-
-    function liteNode(context, data) {
-      return {
-        key: context.key,
-        kind: context.kind,
-        id: context.id,
-        target: LITE_TARGET,
-        data,
-      };
-    }
-
-    function createLiteView() {
-      const userDefinition = {
-        kind: NS + '/lite-user',
-        target: LITE_TARGET,
-        match(event) {
-          if (!event || event.type !== 'user/message') return null;
-          const data = event.data || {};
-          if (!data.source || data.source.kind !== 'user') return null;
-          return { id: String(event.seq), role: 'start' };
-        },
-        start(context, match) {
-          const event = match.event;
-          const data = event.data || {};
-          return {
-            kind: 'user',
-            seq: event.seq,
-            text: liteClip(liteRawText(data.content, '\n'), LITE_TEXT_LIMIT),
-          };
-        },
-        update(context) { return context.state; },
-        buildViewNode(context) {
-          const state = context.state;
-          if (!state) return null;
-          return liteNode(context, { kind: 'user', seq: state.seq, text: state.text });
-        },
-      };
-
-      const assistantDefinition = {
-        kind: NS + '/lite-assistant',
-        target: LITE_TARGET,
-        match(event) {
-          if (!event || !event.data) return null;
-          if (!['step/start', 'assistant/live-chunk', 'assistant/message', 'step/end'].includes(event.type)) return null;
-          if (event.data.turn === undefined || event.data.step === undefined) return null;
-          return { id: String(event.data.turn) + ':' + String(event.data.step), role: 'start' };
-        },
-        start(context, match) {
-          return reduceLiteAssistant(undefined, match.event);
-        },
-        update(context, match) {
-          return reduceLiteAssistant(context.state, match.event);
-        },
-        publication(match) {
-          const event = match.event;
-          if (event.type !== 'assistant/live-chunk') return 'immediate';
-          const chunk = event.data && event.data.chunk;
-          if (!chunk) return 'none';
-          if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') return 'animation-frame';
-          return 'none';
-        },
-        buildViewNode(context) {
-          const data = liteAssistantData(context.state);
-          return data ? liteNode(context, data) : null;
-        },
-      };
-
-      const toolDefinition = {
-        kind: NS + '/lite-tool',
-        target: LITE_TARGET,
-        match(event) {
-          if (!event || !event.data) return null;
-          if (event.type === 'tool/call') {
-            if (event.data.callId === undefined || event.data.callId === null) return null;
-            return { id: String(event.data.callId), role: 'start' };
-          }
-          if (event.type === 'tool/result') {
-            const message = event.data.message || {};
-            const callId = message.source && message.source.callId;
-            if (callId === undefined || callId === null || String(callId) === '') return null;
-            return { id: String(callId), role: 'start' };
-          }
-          return null;
-        },
-        start(context, match) {
-          return reduceLiteTool(undefined, match.event);
-        },
-        update(context, match) {
-          return reduceLiteTool(context.state, match.event);
-        },
-        buildViewNode(context) {
-          const data = liteToolData(context.state);
-          return data ? liteNode(context, data) : null;
-        },
-      };
-
-      const errorDefinition = {
-        kind: NS + '/lite-error',
-        target: LITE_TARGET,
-        match(event) {
-          if (!event || event.type !== 'turn/end') return null;
-          const data = event.data || {};
-          if (!data.reason || data.reason.kind !== 'error') return null;
-          return { id: String(data.turn === undefined ? event.seq : data.turn), role: 'start' };
-        },
-        start(context, match) {
-          const event = match.event;
-          const data = event.data || {};
-          return {
-            kind: 'error',
-            seq: event.seq,
-            text: liteClip(liteErrorText(data.reason && data.reason.error), LITE_ERROR_LIMIT),
-          };
-        },
-        update(context) { return context.state; },
-        buildViewNode(context) {
-          const state = context.state;
-          if (!state) return null;
-          return liteNode(context, { kind: 'error', seq: state.seq, text: state.text });
-        },
-      };
-
-      return {
-        definitions: [userDefinition, assistantDefinition, toolDefinition, errorDefinition],
-        view: {
-          target: LITE_TARGET,
-          create: createLiteBuilder,
-          isActive(snapshot) { return !!(snapshot && snapshot.rows && snapshot.rows.length); },
-        },
-      };
-    }
-
-    function createLiteBuilder() {
-      const nodes = new Map();
-      const empty = { rows: [] };
-      const commit = () => {
-        const sorted = Array.from(nodes.values()).sort((left, right) => {
-          const delta = (left.data && left.data.seq || 0) - (right.data && right.data.seq || 0);
-          return delta || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
-        });
-        return { rows: sorted.map((node) => ({ key: node.key, ...node.data })) };
-      };
-      return {
-        empty,
-        replace(input) {
-          nodes.clear();
-          const list = input && Array.isArray(input.nodes) ? input.nodes : [];
-          for (const node of list) {
-            if (node && node.target === LITE_TARGET && node.key) nodes.set(node.key, node);
-          }
-          return commit();
-        },
-        apply(input) {
-          const list = input && Array.isArray(input.upserts) ? input.upserts : [];
-          for (const node of list) {
-            if (node && node.target === LITE_TARGET && node.key) nodes.set(node.key, node);
-          }
-          return commit();
-        },
-      };
-    }
-
-    const EMPTY_LITE_SNAPSHOT = Object.freeze({ rows: Object.freeze([]) });
-    const EMPTY_LITE_SOURCE = Object.freeze({
-      subscribe() { return () => {}; },
-      getSnapshot() { return EMPTY_LITE_SNAPSHOT; },
-    });
-
-    function LiteRow(props) {
-      const row = props.row;
-      const t = props.t;
-      if (row.kind === 'user') {
-        return h('div', { className: 'dpk-lite-row dpk-lite-user' },
-          h('div', { className: 'dpk-lite-head' }, t('lite.you')),
-          h('div', { className: 'dpk-lite-text' }, row.text || t('lite.nonText')));
-      }
-      if (row.kind === 'assistant') {
-        const badges = [];
-        if (row.reasoning) {
-          badges.push(h('span', { className: 'dpk-lite-meta', key: 'reasoning' },
-            t(row.streaming ? 'lite.reasoningLive' : 'lite.reasoningDone')));
-        }
-        if (row.interrupted) {
-          badges.push(h('span', { className: 'dpk-lite-meta', key: 'interrupted' }, t('lite.interrupted')));
-        }
-        const waiting = row.streaming && !row.text;
-        return h('div', { className: 'dpk-lite-row dpk-lite-assistant' },
-          h('div', { className: 'dpk-lite-head' }, h('span', null, t('lite.assistant')), ...badges),
-          waiting
-            ? h('div', { className: 'dpk-lite-muted' }, t('lite.thinking'))
-            : h('div', { className: 'dpk-lite-text' }, row.text,
-              row.streaming ? h('span', { className: 'dpk-lite-caret', 'aria-hidden': 'true' }, '\u258d') : null));
-      }
-      if (row.kind === 'tool') {
-        const statusKey = row.status === 'running' ? 'lite.toolRunning' : row.status === 'error' ? 'lite.toolFailed' : 'lite.toolDone';
-        return h('div', { className: 'dpk-lite-row dpk-lite-tool', 'data-status': row.status },
-          h('div', { className: 'dpk-lite-head' },
-            h('span', null, t('lite.tool') + (row.name ? ' \u00b7 ' + row.name : '')),
-            h('span', { className: 'dpk-lite-meta' }, t(statusKey))),
-          row.preview ? h('div', { className: 'dpk-lite-preview' }, row.preview) : null);
-      }
-      if (row.kind === 'error') {
-        return h('div', { className: 'dpk-lite-row dpk-lite-error' },
-          h('div', { className: 'dpk-lite-head' }, t('lite.error')),
-          h('div', { className: 'dpk-lite-text' }, row.text || t('lite.error')));
-      }
-      return null;
-    }
-
-    function LiteConversation(props) {
-      const t = props.t || translate;
-      const source = props.liteSource || EMPTY_LITE_SOURCE;
-      const snapshot = React.useSyncExternalStore(source.subscribe, source.getSnapshot, source.getSnapshot);
-      const runtime = props.runtime || null;
-      const runtimeState = runtime
-        ? React.useSyncExternalStore(runtime.subscribe, runtime.getState, runtime.getState)
-        : null;
-      const rows = snapshot && Array.isArray(snapshot.rows) ? snapshot.rows : EMPTY_LITE_SNAPSHOT.rows;
-      const listRef = React.useRef(null);
-      const followRef = React.useRef(true);
-      React.useEffect(() => {
-        const el = listRef.current;
-        if (el && followRef.current) el.scrollTop = el.scrollHeight;
-      }, [rows]);
-      const onScroll = (event) => {
-        const el = event.currentTarget;
-        followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-      };
-      if (runtimeState && !runtimeState.compat.active) {
-        return h('div', { className: 'dpk-lite', role: 'region', 'aria-label': t('lite.region'), 'data-dpk-lite': 'inactive' },
-          h('div', { className: 'dpk-lite-empty', role: 'status' }, t('lite.inactive')));
-      }
-      if (!props.liteSource) {
-        return h('div', { className: 'dpk-lite', role: 'region', 'aria-label': t('lite.region') },
-          h('div', { className: 'dpk-lite-empty', role: 'status' }, t('lite.unavailable')));
-      }
-      return h('div', { className: 'dpk-lite', role: 'region', 'aria-label': t('lite.region') },
-        h('div', { className: 'dpk-lite-bar' },
-          h('div', { className: 'dpk-lite-bar-text' },
-            h('span', { className: 'dpk-lite-title' }, t('lite.title')),
-            h('span', { className: 'dpk-lite-sub' }, t('lite.subtitle'))),
-          h('span', { className: 'dpk-lite-count' }, t('lite.count', { count: rows.length }))),
-        rows.length
-          ? h('div', { className: 'dpk-lite-list', ref: listRef, role: 'log', 'aria-label': t('lite.region'), onScroll },
-            rows.map((row) => h(LiteRow, { key: row.key, row, t })))
-          : h('div', { className: 'dpk-lite-empty' }, t('lite.empty')));
-    }
-
     // ------------------------------------------------------------- plugin ---
     return {
       inject: ['slots'],
@@ -1367,58 +872,6 @@ window.__ModuleLoader__.load({
           }
         }
 
-        // Opt-in lightweight view. It is a separate official view target and
-        // is offered only on the same verified release gate as the HOCs. Its
-        // registration is independent: failure here never disables chat
-        // deferral, and uninstalling disposes every registry contribution.
-        if (runtime.getState().compat.active) {
-          try {
-            const conversation = typeof ctx.get === 'function' ? ctx.get('uiConversation') : null;
-            if (conversation
-              && conversation.events && typeof conversation.events.register === 'function'
-              && conversation.views && typeof conversation.views.register === 'function'
-              && typeof conversation.binding === 'function') {
-              const lite = createLiteView();
-              ctx.effect(() => {
-                const disposers = [];
-                try {
-                  for (const definition of lite.definitions) {
-                    disposers.push(conversation.events.register(definition));
-                  }
-                  disposers.push(conversation.views.register(lite.view));
-                } catch (error) {
-                  for (const dispose of disposers.reverse()) {
-                    try { dispose(); } catch (ignored) { /* best-effort rollback */ }
-                  }
-                  throw error;
-                }
-                return () => {
-                  for (const dispose of disposers.reverse()) {
-                    try { dispose(); } catch (ignored) { /* already disposed */ }
-                  }
-                };
-              }, 'dsh-perf-kit lite target');
-              ctx.slots.inject(VIEW_SLOT, () => ctx.slots.register({
-                name: VIEW_SLOT,
-                id: NS + '/lite',
-                order: -100,
-                label: () => t('lite.tab'),
-                inject: (sessionId) => {
-                  let liteSource = null;
-                  try {
-                    liteSource = conversation.binding(sessionId).target(LITE_TARGET);
-                  } catch (error) {
-                    warn('could not bind the lightweight view to this session', error);
-                  }
-                  return { liteSource, t, runtime };
-                },
-              }, LiteConversation));
-            }
-          } catch (error) {
-            warn('could not register the lightweight view; official views stay untouched', error);
-          }
-        }
-
         try {
           ctx.slots.inject(DOCK_SLOT, () => ctx.slots.register({
             name: DOCK_SLOT,
@@ -1433,12 +886,9 @@ window.__ModuleLoader__.load({
       ...(typeof window !== 'undefined' && window.__DSH_PERF_TESTING__ === true
         ? { __testing: {
           VERSION, VERIFIED_RELEASES, DEFAULTS, OPTIONS_KEY, LEGACY_OPTIONS_KEY, FENCE_SLOT, FRAME_SLOT,
-          VIEW_SLOT, LITE_TARGET, LITE_TEXT_LIMIT, LITE_TOOL_LIMIT, LITE_ERROR_LIMIT,
           ROW_ESTIMATE, LOW_FPS, RECOVER_FPS, LOW_WINDOWS, RECOVER_WINDOWS, WARMUP_SAMPLES, CSS,
           evaluateCompatibility, createRuntime, createFenceBoundary, createFrameBoundary, createMonitor,
           createReliefController, normalizeOptions, readOptions, persistOptions, statusFor,
-          createLiteView, createLiteBuilder, reduceLiteAssistant, liteAssistantData, reduceLiteTool,
-          LiteConversation, LiteRow,
         } }
         : {}),
     };

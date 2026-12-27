@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Performance kit",
-    "description": "Reversible rendering aids through official DeepSeek Harness slots: off-screen chat rows, long-message blocks and code fences, automatic low-FPS motion relief, local diagnostics, plus an opt-in lightweight plain-text conversation view in its own tab. It never replaces official views; unknown releases, host changes or unavailable slots fall back automatically. Zero host-node edits, no speed-up promise and no replacement for official implementations.",
+    "description": "Reversible rendering relief through official DeepSeek Harness slots: off-screen chat rows, long-message blocks and code fences, automatic low-FPS motion relief, and local diagnostics. Performance only: no separate view or conversation implementation. Unknown releases, host changes or unavailable slots fall back automatically. Zero host-node edits, no speed-up promise and no replacement for official implementations.",
     "detail": "docs/DETAIL.md"
   }
 }

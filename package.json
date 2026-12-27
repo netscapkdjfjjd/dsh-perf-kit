@@ -1,7 +1,7 @@
 {
   "name": "dsh-perf-kit",
-  "version": "0.9.0",
-  "description": "Optional, reversible DeepSeek Harness rendering aids registered only through official APIs: deferred off-screen chat rows, long-message blocks and code fences, automatic low-FPS motion relief, and an opt-in lightweight plain-text conversation view in its own tab. Fail-closed release gate, no host-node edits, and official views stay untouched.",
+  "version": "0.9.1",
+  "description": "Reversible, performance-only rendering aids for DeepSeek Harness, registered through official slots: deferred off-screen chat rows, long-message blocks and code fences, plus automatic low-FPS motion relief. Fail-closed release gate, no host-node edits, and no separate view or conversation implementation.",
   "license": "MIT",
   "author": "netscapkdjfjjd",
   "repository": {

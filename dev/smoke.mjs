@@ -84,9 +84,9 @@ const api = loaded.exported.__testing;
 const VERIFIED = { version: '0.3.0-rc.4' };
 const NEWER = { version: '0.3.1' };
 
-test('package and client versions agree at 0.9.0', () => {
+test('package and client versions agree at 0.9.1', () => {
   assert.equal(api.VERSION, pkg.version);
-  assert.equal(api.VERSION, '0.9.0');
+  assert.equal(api.VERSION, '0.9.1');
   assert.deepEqual({ ...api.DEFAULTS }, { rows: true, blocks: true, fences: true, autoRelief: true });
 });
 
@@ -358,7 +358,7 @@ function makeModules(version) {
   };
 }
 
-function applyPlugin(env, { version = '0.3.0-rc.4', modules, failFrame = false, failFence = false, conversation = null } = {}) {
+function applyPlugin(env, { version = '0.3.0-rc.4', modules, failFrame = false, failFence = false } = {}) {
   const registrations = [];
   const disposers = [];
   const styles = [];
@@ -370,7 +370,6 @@ function applyPlugin(env, { version = '0.3.0-rc.4', modules, failFrame = false, 
   const ctx = {
     get(name) {
       if (name === 'modules') return mods;
-      if (name === 'uiConversation') return conversation;
       return undefined;
     },
     effect(fn) { const dispose = fn(); if (typeof dispose === 'function') disposers.push(dispose); return dispose; },
@@ -386,9 +385,8 @@ function applyPlugin(env, { version = '0.3.0-rc.4', modules, failFrame = false, 
   const frame = registrations.find((item) => item.name === api.FRAME_SLOT);
   const fence = registrations.find((item) => item.name === api.FENCE_SLOT);
   const dock = registrations.find((item) => item.name === 'conversation.composer.dock');
-  const view = registrations.find((item) => item.name === api.VIEW_SLOT);
   return {
-    registrations, styles, mods, frame, fence, dock, view,
+    registrations, styles, mods, frame, fence, dock,
     runtime: dock && dock.inject().runtime,
     dispose() { while (disposers.length) disposers.pop()(); },
   };
@@ -488,255 +486,6 @@ test('one failed official slot leaves the other optimisation running; both faili
   }
 });
 
-function makeConversation({ failKind = null, failView = false } = {}) {
-  const eventMap = new Map();
-  const viewMap = new Map();
-  const targets = new Map();
-  const bindings = [];
-  const events = {
-    register(definition) {
-      if (definition.kind === failKind) throw new Error('event registration failed');
-      if (eventMap.has(definition.kind)) throw new Error('duplicate kind');
-      eventMap.set(definition.kind, definition);
-      return () => { if (eventMap.get(definition.kind) === definition) eventMap.delete(definition.kind); };
-    },
-  };
-  const views = {
-    register(definition) {
-      if (failView) throw new Error('view registration failed');
-      if (viewMap.has(definition.target)) throw new Error('duplicate target');
-      viewMap.set(definition.target, definition);
-      return () => { if (viewMap.get(definition.target) === definition) viewMap.delete(definition.target); };
-    },
-  };
-  return {
-    events,
-    views,
-    binding(sessionId) {
-      bindings.push(sessionId);
-      return {
-        target(target) {
-          let snapshot = { rows: [] };
-          const source = {
-            target,
-            getSnapshot() { return snapshot; },
-            subscribe() { return () => {}; },
-            setSnapshot(next) { snapshot = next; },
-          };
-          targets.set(target, source);
-          return source;
-        },
-      };
-    },
-    eventMap, viewMap, targets, bindings,
-  };
-}
-
-function runLiteDefinition(definition, events) {
-  let state;
-  let started = false;
-  let startMatch;
-  for (const event of events) {
-    const match = definition.match(event);
-    if (!match) continue;
-    if (!started) {
-      started = true;
-      startMatch = match;
-      state = definition.start({}, { event, role: match.role });
-    } else {
-      state = definition.update({ state }, { event, role: match.role });
-    }
-  }
-  if (!started) return null;
-  const context = { key: definition.kind + ':' + startMatch.id, kind: definition.kind, id: startMatch.id, state };
-  return { state, node: definition.buildViewNode(context) };
-}
-
-function renderedText(node) {
-  if (node === null || node === undefined || typeof node === 'boolean') return '';
-  if (typeof node === 'string' || typeof node === 'number') return String(node);
-  if (Array.isArray(node)) return node.map(renderedText).join('');
-  if (typeof node.type === 'function') return renderedText(node.type(node.props));
-  return renderedText(node.props && node.props.children);
-}
-
-test('lite view owns a separate target, plain-text projections and bounded snapshots', () => {
-  const lite = api.createLiteView();
-  assert.equal(lite.view.target, api.LITE_TARGET);
-  assert.equal(lite.definitions.length, 4);
-  assert.equal(lite.definitions.every((definition) => definition.target === api.LITE_TARGET), true);
-  const [user, assistant, tool, error] = lite.definitions;
-
-  const userEvent = {
-    type: 'user/message', seq: 1,
-    data: { source: { kind: 'user' }, content: [{ type: 'text', text: '你好' }, { type: 'reasoning', text: 'must not appear' }] },
-  };
-  assert.equal(user.match({ type: 'user/message', seq: 0, data: { source: { kind: 'assistant' }, content: [] } }), null);
-  const userResult = runLiteDefinition(user, [userEvent]);
-  assert.equal(userResult.node.key, user.kind + ':1');
-  assert.equal(userResult.node.kind, user.kind);
-  assert.equal(userResult.node.id, '1');
-  assert.equal(userResult.node.target, api.LITE_TARGET);
-  assert.deepEqual({ ...userResult.node.data }, { kind: 'user', seq: 1, text: '你好' });
-
-  const turn = { turn: 1, step: 1 };
-  const start = { type: 'step/start', seq: 2, data: turn };
-  const delta = (seq, text) => ({ type: 'assistant/live-chunk', seq, data: { ...turn, chunk: { type: 'text-delta', index: 0, text } } });
-  const reasoning = { type: 'assistant/live-chunk', seq: 4, data: { ...turn, chunk: { type: 'reasoning-delta', index: 1, text: 'private chain of thought' } } };
-  const partial = runLiteDefinition(assistant, [start, delta(3, 'Hel'), delta(4, 'lo'), reasoning]);
-  assert.equal(partial.node.data.streaming, true);
-  assert.equal(partial.node.data.text, 'Hello');
-  assert.equal(partial.node.data.reasoning, true);
-  assert.equal(assistant.publication({ event: delta(5, 'x') }), 'animation-frame');
-  assert.equal(assistant.publication({ event: reasoning }), 'animation-frame');
-  assert.equal(assistant.publication({ event: { type: 'assistant/live-chunk', data: { chunk: { type: 'finish' } } } }), 'none');
-  const interrupted = runLiteDefinition(assistant, [start, delta(3, 'Hel'), { type: 'step/end', seq: 5, data: turn }]);
-  assert.equal(interrupted.node.data.streaming, false);
-  assert.equal(interrupted.node.data.interrupted, true);
-  assert.equal(interrupted.node.data.text, 'Hel');
-
-  const finalEvent = {
-    type: 'assistant/message', seq: 6,
-    data: { ...turn, message: { content: [{ type: 'reasoning', text: 'hidden reasoning body' }, { type: 'text', text: 'Final answer' }] } },
-  };
-  const completed = runLiteDefinition(assistant, [start, delta(3, 'partial'), finalEvent, { type: 'step/end', seq: 7, data: turn }]);
-  assert.equal(completed.node.data.text, 'Final answer');
-  assert.equal(completed.node.data.streaming, false);
-  assert.equal(completed.node.data.interrupted, false);
-  assert.equal(completed.node.data.reasoning, true);
-  assert.equal(JSON.stringify(completed.state).includes('hidden reasoning body'), false, 'reasoning bodies are never retained');
-  assert.equal(JSON.stringify(completed.state).includes('partial'), false, 'the final message replaces streamed text');
-  assert.equal(runLiteDefinition(assistant, [finalEvent]).node.data.text, 'Final answer', 'a loaded window without step/start still projects');
-  assert.equal(runLiteDefinition(assistant, [{ type: 'step/end', seq: 8, data: turn }]).node, null, 'tool-only or empty steps create no assistant row');
-
-  const huge = 'z'.repeat(api.LITE_TEXT_LIMIT + 50);
-  const truncated = runLiteDefinition(assistant, [{ type: 'assistant/message', seq: 9, data: { ...turn, message: { content: [{ type: 'text', text: huge }] } } }]);
-  assert.equal(truncated.node.data.text.length, api.LITE_TEXT_LIMIT + 1);
-  assert.equal(truncated.node.data.text.endsWith('\u2026'), true);
-
-  const call = { type: 'tool/call', seq: 10, data: { callId: 'call-1', name: 'shell', arguments: { secret: 'not retained' } } };
-  const running = runLiteDefinition(tool, [call]);
-  assert.equal(running.node.data.name, 'shell');
-  assert.equal(running.node.data.status, 'running');
-  assert.equal(JSON.stringify(running.state).includes('not retained'), false, 'tool arguments are never retained');
-  const result = {
-    type: 'tool/result', seq: 11,
-    data: { message: { source: { callId: 'call-1' }, content: [{ type: 'text', text: 'o'.repeat(api.LITE_TOOL_LIMIT + 30) }] } },
-  };
-  const done = runLiteDefinition(tool, [call, result]);
-  assert.equal(done.node.data.status, 'done');
-  assert.equal(done.node.data.preview.length, api.LITE_TOOL_LIMIT + 1);
-  assert.equal(done.node.data.preview.endsWith('\u2026'), true);
-  const failed = runLiteDefinition(tool, [call, { type: 'tool/result', seq: 12, data: { message: { source: { callId: 'call-1' }, isError: true, content: [{ type: 'text', text: 'exit 1' }] } } }]);
-  assert.equal(failed.node.data.status, 'error');
-  assert.equal(failed.node.data.preview, 'exit 1');
-  const late = runLiteDefinition(tool, [result]);
-  assert.equal(late.node.data.name, '');
-  assert.equal(late.node.data.status, 'done');
-  assert.equal(tool.match({ type: 'tool/result', seq: 0, data: { message: { content: [] } } }), null);
-
-  const runError = runLiteDefinition(error, [{ type: 'turn/end', seq: 20, data: { turn: 2, reason: { kind: 'error', error: { message: 'provider unavailable' } } } }]);
-  assert.deepEqual({ ...runError.node.data }, { kind: 'error', seq: 20, text: 'provider unavailable' });
-  assert.equal(error.match({ type: 'turn/end', seq: 21, data: { turn: 2, reason: { kind: 'completed' } } }), null);
-  assert.equal(assistant.match({ type: 'assistant/message', seq: 22, data: { message: { content: [] } } }), null);
-});
-
-test('lite builder sorts its own nodes, updates in place and ignores foreign targets', () => {
-  const lite = api.createLiteView();
-  const [user, assistant] = lite.definitions;
-  const userNode = runLiteDefinition(user, [{ type: 'user/message', seq: 10, data: { source: { kind: 'user' }, content: 'later' } }]).node;
-  const assistantNode = runLiteDefinition(assistant, [{ type: 'assistant/message', seq: 2, data: { turn: 1, step: 1, message: { content: [{ type: 'text', text: 'first' }] } } }]).node;
-  const builder = lite.view.create();
-  assert.equal(JSON.stringify(builder.empty), JSON.stringify({ rows: [] }));
-  const first = builder.apply({ upserts: [userNode, assistantNode, { ...userNode, key: 'foreign', target: 'chat' }] });
-  assert.deepEqual(Array.from(first.rows, (row) => row.kind), ['assistant', 'user']);
-  assert.deepEqual(Array.from(first.rows, (row) => row.seq), [2, 10]);
-  assert.equal(lite.view.isActive(first), true);
-  assert.equal(lite.view.isActive(builder.empty), false);
-  const updated = builder.apply({ upserts: [{ ...assistantNode, data: { ...assistantNode.data, text: 'updated' } }] });
-  assert.equal(updated.rows.length, 2);
-  assert.equal(updated.rows[0].text, 'updated');
-  const replaced = builder.replace({ nodes: [userNode] });
-  assert.deepEqual(Array.from(replaced.rows, (row) => row.kind), ['user']);
-  assert.deepEqual(Array.from(first.rows, (row) => row.kind), ['assistant', 'user'], 'earlier snapshots are not mutated');
-});
-
-test('verified release registers the opt-in lite view and teardown removes every contribution', () => {
-  const env = loadClient();
-  const conversation = makeConversation();
-  const run = applyPlugin(env, { conversation });
-  assert.equal(run.view.id, 'dsh-perf-kit/lite');
-  assert.equal(run.view.order, -100);
-  assert.equal(typeof run.view.label, 'function');
-  assert.equal(run.view.label(), '轻量');
-  assert.equal(conversation.eventMap.size, 4);
-  assert.equal(conversation.viewMap.size, 1);
-  assert.ok(conversation.viewMap.has(api.LITE_TARGET));
-  assert.equal(run.dock.id, 'perf-kit', 'diagnostics remain independent');
-
-  const injected = run.view.inject('session-1');
-  assert.deepEqual(conversation.bindings, ['session-1']);
-  assert.equal(injected.liteSource, conversation.targets.get(api.LITE_TARGET));
-  const emptyTree = api.LiteConversation(injected);
-  assert.equal(emptyTree.props.className, 'dpk-lite');
-  assert.equal(renderedText(emptyTree).includes('还没有可显示的消息'), true);
-  injected.liteSource.setSnapshot({ rows: [
-    { key: 'a', kind: 'user', seq: 1, text: '你好' },
-    { key: 'b', kind: 'assistant', seq: 2, text: '回答', reasoning: true, streaming: false, interrupted: false },
-    { key: 'c', kind: 'tool', seq: 3, name: 'shell', status: 'done', preview: 'ok' },
-    { key: 'd', kind: 'error', seq: 4, text: 'boom' },
-  ] });
-  const filled = renderedText(api.LiteConversation(injected));
-  for (const expected of ['轻量视图', '4 条', '你好', '回答', '思考过程已折叠', '工具 · shell', '完成', 'ok', '运行错误', 'boom']) {
-    assert.equal(filled.includes(expected), true, 'rendered view includes ' + expected);
-  }
-  assert.equal(api.LiteConversation({ t: injected.t, liteSource: null }).props.className, 'dpk-lite');
-  assert.equal(injected.runtime, run.runtime);
-  run.mods.change({ previous: VERIFIED, host: { version: '0.3.0' } });
-  const disabled = api.LiteConversation(injected);
-  assert.equal(disabled.props['data-dpk-lite'], 'inactive');
-  assert.equal(renderedText(disabled).includes('轻量视图已自动停用'), true, 'a live release mismatch also disables the lite view');
-
-  run.dispose();
-  assert.equal(conversation.eventMap.size, 0, 'all event definitions are disposed');
-  assert.equal(conversation.viewMap.size, 0, 'the view target is disposed');
-});
-
-test('lite view is absent on unverified releases and rolls back atomically on registration failure', () => {
-  const originalWarn = console.warn;
-  console.warn = () => {};
-  try {
-    const env = loadClient();
-    const unverified = makeConversation();
-    const off = applyPlugin(env, { version: '0.3.0', conversation: unverified });
-    assert.equal(off.view, undefined);
-    assert.equal(unverified.eventMap.size, 0);
-    assert.equal(unverified.viewMap.size, 0);
-    assert.ok(off.dock);
-    off.dispose();
-
-    const failing = makeConversation({ failKind: 'dsh-perf-kit/lite-tool' });
-    const partial = applyPlugin(env, { conversation: failing });
-    assert.equal(partial.view, undefined, 'no tab is exposed when its target is incomplete');
-    assert.equal(failing.eventMap.size, 0, 'definitions registered before the failure are rolled back');
-    assert.equal(failing.viewMap.size, 0);
-    assert.ok(partial.frame);
-    assert.ok(partial.fence);
-    assert.ok(partial.dock);
-    assert.equal(partial.runtime.isActive(), true, 'chat optimisations are unaffected');
-    partial.dispose();
-
-    const failingView = makeConversation({ failView: true });
-    const noTarget = applyPlugin(env, { conversation: failingView });
-    assert.equal(noTarget.view, undefined);
-    assert.equal(failingView.eventMap.size, 0, 'definitions are rolled back when the view target fails');
-    assert.ok(noTarget.frame);
-    noTarget.dispose();
-  } finally {
-    console.warn = originalWarn;
-  }
-});
-
 test('all runtime code stays inside the official plugin lifecycle', () => {
   assert.deepEqual([...loaded.exported.inject], ['slots']);
   assert.equal(source.includes('window.__ModuleLoader__.load'), true);
@@ -746,10 +495,10 @@ test('all runtime code stays inside the official plugin lifecycle', () => {
   assert.equal(source.includes('releaseChange'), true);
   assert.equal(api.FRAME_SLOT, 'conversation.hero.frame');
   assert.equal(api.FENCE_SLOT, 'conversation.chat.markdown.fence');
-  assert.equal(api.VIEW_SLOT, 'conversation.view');
-  assert.equal(source.includes("ctx.get('uiConversation')"), true);
-  assert.equal(source.includes('conversation.events.register(definition)'), true);
-  assert.equal(source.includes('conversation.views.register(lite.view)'), true);
+  assert.equal(api.VIEW_SLOT, undefined);
+  assert.equal(source.includes('uiConversation'), false);
+  assert.equal(source.includes('conversation.view'), false);
+  assert.equal(source.includes('dpk-lite'), false);
 });
 
 console.log('\n' + passed + ' tests passed');
