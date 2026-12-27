@@ -42,7 +42,7 @@ window.__ModuleLoader__.load({
     }
 
     const NS = 'dsh-perf-kit';
-    const VERSION = '0.5.1';
+    const VERSION = '0.5.2';
     const OPTIONS_KEY = 'dsh-perf-kit.options.v1';
     const STYLE_ID = NS + '/client.css';
 
@@ -127,11 +127,11 @@ window.__ModuleLoader__.load({
         'opt.estimate': '每行占位高度',
         'opt.estimate.hint': '从未渲染过的行先按这个高度占位；渲染过一次后会记住真实高度。调大可减少滚动跳动。',
         'opt.autoGuard': '自动救帧（推荐）',
-        'opt.autoGuard.hint': '持续感知掉帧：先暂停挂件的流光、季节呼吸动画和粒子装饰；仍卡顿就真正暂停动态壁纸，并在极简档冻结页面其余动画，包括进度旋转和流光。对话输出、输入和按钮仍可用；流畅后先恢复装饰，再恢复壁纸。',
+        'opt.autoGuard.hint': '持续感知掉帧：先暂停挂件的流光、季节呼吸动画和粒子装饰；仍卡顿就真正暂停动态壁纸，并在极简档冻结页面其余动画，但进度旋转、加载和流式提示仍保持运转。对话输出、输入和按钮仍可用；流畅后先恢复装饰，再恢复壁纸。',
         'guard.normal': '自动救帧待命：低于 {low} fps 会暂停装饰动画，仍卡顿则临时暂停并隐藏动态壁纸。',
         'guard.calm': '自动救帧 · 轻量：已暂停装饰动画，动态壁纸与正文保持原样。',
         'guard.restoring': '自动救帧 · 恢复观察：装饰动画已恢复，动态壁纸暂时保持暂停；持续流畅后自动播放。',
-        'guard.focus': '自动救帧 · 极简：已真正暂停并隐藏动态壁纸，并冻结页面动效给 GPU 让路；进度提示可能静止，文字输出仍继续，流畅后自动还原。',
+        'guard.focus': '自动救帧 · 极简：已真正暂停并隐藏动态壁纸，并冻结页面其余动效给 GPU 让路；进度旋转和加载提示仍保持运转，文字输出照常，流畅后自动还原。',
         'action.reset': '恢复推荐设置',
         'action.copy': '复制诊断',
         'action.copied': '已复制',
@@ -170,11 +170,11 @@ window.__ModuleLoader__.load({
         'opt.estimate': 'Placeholder row height',
         'opt.estimate.hint': 'Rows that have never rendered are reserved at this height; once a row renders, its real height is remembered. A larger value reduces scroll jumpiness.',
         'opt.autoGuard': 'Automatic relief (recommended)',
-        'opt.autoGuard.hint': 'Watches frame pacing: pauses widget shine, seasonal breathing and particle decoration first, then actually pauses and hides the moving wallpaper if stutter remains. Minimal mode also freezes the remaining page animations, including progress spinners and shimmer. Chat output, typing and controls stay usable; decoration returns first, then the wallpaper.',
+        'opt.autoGuard.hint': 'Watches frame pacing: pauses widget shine, seasonal breathing and particle decoration first, then actually pauses and hides the moving wallpaper if stutter remains. Minimal mode also freezes the remaining page animations, while progress spinners, loading and streaming indicators keep moving. Chat output, typing and controls stay usable; decoration returns first, then the wallpaper.',
         'guard.normal': 'Auto relief armed: below {low} fps decorative animations pause, then moving wallpaper playback is temporarily paused and hidden if needed.',
         'guard.calm': 'Auto relief · light: decorative animations paused; moving wallpaper and text stay in place.',
         'guard.restoring': 'Auto relief · recovery watch: decoration is back, moving wallpaper stays paused until the page remains smooth.',
-        'guard.focus': 'Auto relief · minimal: moving wallpaper playback is genuinely paused and hidden, and page motion is frozen to free the GPU. Progress indicators may stand still while text keeps streaming; restores after sustained recovery.',
+        'guard.focus': 'Auto relief · minimal: moving wallpaper playback is genuinely paused and hidden, and remaining page motion is frozen to free the GPU. Progress spinners and loading indicators keep moving while text keeps streaming; restores after sustained recovery.',
         'action.reset': 'Reset to recommended',
         'action.copy': 'Copy diagnostics',
         'action.copied': 'Copied',
@@ -314,22 +314,62 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * One-shot calibration: once enough rows have rendered for real, their
-     * median height beats any constant placeholder. Only runs while the value is
-     * still plugin-derived, and only once per page load.
+     * Calibration: once enough rows have rendered for real, their median height
+     * beats any constant placeholder. A single attempt can happen before the
+     * transcript has mounted or while fewer than four rows are visible, so a
+     * failed attempt retries instead of spending the one shot. A meaningful
+     * viewport width change (rotation, split view) reopens calibration with the
+     * new width's rows. Only runs while the value is still plugin-derived.
      */
+    const CALIBRATE_RETRY_MS = 4000;
+    const CALIBRATE_RESIZE_DEBOUNCE_MS = 400;
+    const CALIBRATE_WIDTH_TOLERANCE = 80;
     let calibrated = false;
+    let calibratedWidth = 0;
+
+    function viewportWidth() {
+      if (typeof window.innerWidth === 'number' && window.innerWidth > 0) return window.innerWidth;
+      const root = document.documentElement;
+      return root && typeof root.clientWidth === 'number' ? root.clientWidth : 0;
+    }
+
     function calibrateEstimate() {
-      if (calibrated) return null;
-      const timer = window.setTimeout(() => {
+      let cancelled = false;
+      let timer = 0;
+      let lastWidth = viewportWidth();
+      let onResize = null;
+
+      function clearTimer() {
+        if (!timer) return;
+        window.clearTimeout(timer);
+        timer = 0;
+      }
+
+      function schedule(delay) {
+        clearTimer();
+        if (cancelled) return;
+        timer = window.setTimeout(attempt, delay);
+      }
+
+      function attempt() {
+        timer = 0;
+        if (cancelled) return;
         try {
-          if (!currentOptions.rows || !currentOptions.autoEstimate) return;
-          // Only now is the one shot spent: with the optimisation off, or with
-          // a value the user typed, there is nothing to calibrate yet, and
-          // switching rows on later must still get the calibration.
-          calibrated = true;
+          // A typed height is the user's decision: there is nothing to learn.
+          if (!currentOptions.autoEstimate) return;
+          // The optimisation is off: keep watching so turning it back on can
+          // still calibrate without a reload.
+          if (!currentOptions.rows) {
+            schedule(CALIBRATE_RETRY_MS);
+            return;
+          }
+          const width = viewportWidth();
+          if (calibrated && (!width || Math.abs(width - calibratedWidth) < CALIBRATE_WIDTH_TOLERANCE)) return;
           const flow = document.querySelector(FLOW_SELECTOR);
-          if (!flow) return;
+          if (!flow) {
+            schedule(CALIBRATE_RETRY_MS);
+            return;
+          }
           const rows = flow.querySelectorAll('[data-chat-flow-key]');
           const heights = [];
           for (let index = 0; index < rows.length && heights.length < 60; index += 1) {
@@ -340,10 +380,21 @@ window.__ModuleLoader__.load({
             if (rect.bottom <= 0 || rect.top >= window.innerHeight) continue;
             if (rect.height >= 40) heights.push(rect.height);
           }
-          if (heights.length < 4) return;
+          // Fewer than four real rows visible is not evidence about the
+          // transcript: leave the calibration unspent and try again later.
+          if (heights.length < 4) {
+            schedule(CALIBRATE_RETRY_MS);
+            return;
+          }
           heights.sort((left, right) => left - right);
           const median = Math.round(heights[Math.floor(heights.length / 2)]);
-          if (!Number.isFinite(median) || median < ESTIMATE_MIN || median > ESTIMATE_MAX) return;
+          if (!Number.isFinite(median) || median < ESTIMATE_MIN || median > ESTIMATE_MAX) {
+            schedule(CALIBRATE_RETRY_MS);
+            return;
+          }
+          calibrated = true;
+          calibratedWidth = width;
+          lastWidth = width;
           if (Math.abs(median - currentOptions.estimate) < currentOptions.estimate * 0.35) return;
           const anchor = captureAnchor();
           currentOptions = Object.assign({}, currentOptions, { estimate: median });
@@ -352,9 +403,36 @@ window.__ModuleLoader__.load({
           keepAnchor(anchor);
         } catch (error) {
           warn('estimate calibration skipped', error);
+          schedule(CALIBRATE_RETRY_MS);
         }
-      }, 4000);
-      return () => window.clearTimeout(timer);
+      }
+
+      if (typeof window.addEventListener === 'function') {
+        onResize = () => {
+          if (cancelled) return;
+          const width = viewportWidth();
+          if (!width) return;
+          const changed = calibrated
+            ? Math.abs(width - calibratedWidth) >= CALIBRATE_WIDTH_TOLERANCE
+            : Math.abs(width - lastWidth) >= 20;
+          lastWidth = width;
+          if (!changed) return;
+          // Width changed: rows reflow, so the old median is no longer evidence.
+          if (calibrated) calibrated = false;
+          schedule(CALIBRATE_RESIZE_DEBOUNCE_MS);
+        };
+        window.addEventListener('resize', onResize);
+      }
+
+      schedule(4000);
+      return () => {
+        cancelled = true;
+        clearTimer();
+        if (onResize && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('resize', onResize);
+        }
+        onResize = null;
+      };
     }
 
 
@@ -858,10 +936,16 @@ window.__ModuleLoader__.load({
       let observer = null;
       let typedObservers = [];
       let recentInteractions = [];
-      let clsTotal = 0;
+      // CLS is the worst session window (1 s gap, 5 s cap), not the lifetime
+      // sum: one bad burst early in a long session must not mark it forever.
+      let clsSession = 0;
+      let clsMax = 0;
+      let clsWindowStart = 0;
+      let clsLastShiftAt = -Infinity;
       let scrollWorstInWindow = 0;
       let lastScrollAt = -Infinity;
       let onScroll = null;
+      let onVisibility = null;
       let lastFrameAt = 0;
       let windowStart = 0;
       let framesInWindow = 0;
@@ -878,6 +962,10 @@ window.__ModuleLoader__.load({
       const IDLE_SAMPLE_MS = 2000;
       const IDLE_BURST_MS = 300;
       let burstEnd = 0;
+      // With autoGuard on and the panel closed, one bounded probe burst runs
+      // every IDLE_SAMPLE_MS: the rAF loop parks in between instead of burning
+      // a permanent 60 Hz callback just to sample frame pacing.
+      let nextProbeAt = Infinity;
       // -Infinity means "due now": the first tick always reports.
       let lastIdleAt = -Infinity;
 
@@ -908,10 +996,10 @@ window.__ModuleLoader__.load({
           }
         }
         lastFrameAt = now;
-        // The panel needs a full readout; automatic relief needs one cheap
-        // callback per frame to know whether the page is actually keeping up.
-        // With both inactive the loop parks and only short bursts remain.
-        if (heavyViews > 0 || now < burstEnd || currentOptions.autoGuard === true) {
+        // Only an open panel or an active burst keeps the frame loop alive.
+        // autoGuard itself runs on short probe bursts scheduled by the sampler,
+        // so the loop parks between probes.
+        if (heavyViews > 0 || now < burstEnd) {
           frameHandle = window.requestAnimationFrame(onFrame);
         }
       }
@@ -919,7 +1007,8 @@ window.__ModuleLoader__.load({
       function pumpFrames() {
         if (!running) return;
         if (frameHandle !== 0) return;
-        if (heavyViews === 0 && currentOptions.autoGuard !== true && window.performance.now() >= burstEnd) return;
+        if (document.visibilityState === 'hidden') return;
+        if (heavyViews === 0 && window.performance.now() >= burstEnd) return;
         // The loop was parked between bursts, so the gap since the previous
         // burst's last frame is idle time, not a dropped frame. Measuring it
         // would report a ~1.7 s worst frame and an fps around 10 on the first
@@ -944,6 +1033,10 @@ window.__ModuleLoader__.load({
         if (document.visibilityState === 'hidden') {
           // A hidden window stops painting: drop the partial window and go quiet
           // until it is back. The interval keeps ticking but does no work.
+          if (frameHandle) {
+            window.cancelAnimationFrame(frameHandle);
+            frameHandle = 0;
+          }
           framesInWindow = 0;
           worstInWindow = 0;
           windowStart = 0;
@@ -976,10 +1069,17 @@ window.__ModuleLoader__.load({
         }
         const heavy = heavyViews > 0;
         const guardOn = currentOptions.autoGuard === true;
+        // Idle autoGuard: start one short probe burst when due. Each burst
+        // provides exactly one fresh frame window for the relief state machine;
+        // between bursts there is no rAF callback at all.
+        if (!heavy && guardOn && now >= nextProbeAt - 1e-6) {
+          nextProbeAt = now + IDLE_SAMPLE_MS;
+          burstEnd = now + IDLE_BURST_MS;
+          pumpFrames();
+        }
         // Idle without autoGuard: refresh at most every two seconds and never
-        // notify when nothing is due. With autoGuard the 0.5 s frame windows
-        // feed the relief decision, but the panel still refreshes at 2 Hz.
-        if (!heavy && !guardOn && now - lastIdleAt < IDLE_SAMPLE_MS) return;
+        // notify when nothing is due.
+        if (!heavy && !guardOn && now - lastIdleAt < IDLE_SAMPLE_MS - 1e-6) return;
         if (guardOn) {
           if (!guard) {
             guard = createGuardState(now);
@@ -991,11 +1091,16 @@ window.__ModuleLoader__.load({
               notify({ guard: 'normal' });
             }
           }
-          const nextGuard = guardStep(guard, measuredFps, now);
-          guard = nextGuard;
-          if (nextGuard.mode !== guardMode) {
-            guardMode = nextGuard.mode;
-            applyGuardAttribute(guardMode);
+          // Only completed probe windows are evidence. A tick between probes
+          // must not feed the guard a synthetic null reading, or every idle
+          // interval would erase the low-frame streak it is counting toward.
+          if (measuredFps !== null) {
+            const nextGuard = guardStep(guard, measuredFps, now);
+            guard = nextGuard;
+            if (nextGuard.mode !== guardMode) {
+              guardMode = nextGuard.mode;
+              applyGuardAttribute(guardMode);
+            }
           }
           // Idempotent every tick: catches a newly mounted/replaced wallpaper
           // video, not only mode transitions. The guard's calm trial after
@@ -1016,7 +1121,7 @@ window.__ModuleLoader__.load({
           applyGuardAttribute('normal');
           relief.restore();
         }
-        if (!heavy && now - lastIdleAt < IDLE_SAMPLE_MS) return;
+        if (!heavy && now - lastIdleAt < IDLE_SAMPLE_MS - 1e-6) return;
         lastIdleAt = now;
         const horizon = now - 10000;
         while (recentWindows.length > 1 && recentWindows[0].at < horizon) recentWindows.shift();
@@ -1029,9 +1134,20 @@ window.__ModuleLoader__.load({
           if (recentWindows[index].scrollWorst > scrollWorst) scrollWorst = recentWindows[index].scrollWorst;
         }
         while (recentInteractions.length > 0 && recentInteractions[0].at < horizon) recentInteractions.shift();
+        // Approximate INP: one duration per interaction (the slowest event it
+        // contained), then the 98th percentile of those interactions, instead
+        // of the single slowest event. With only a few interactions this
+        // naturally falls back to the maximum.
+        const interactionDurations = recentInteractions
+          .map((entry) => entry.duration)
+          .sort((left, right) => left - right);
         let inp = 0;
-        for (let index = 0; index < recentInteractions.length; index += 1) {
-          if (recentInteractions[index].duration > inp) inp = recentInteractions[index].duration;
+        if (interactionDurations.length > 0) {
+          const rank = Math.min(
+            interactionDurations.length - 1,
+            Math.max(0, Math.ceil(interactionDurations.length * 0.98) - 1),
+          );
+          inp = interactionDurations[rank];
         }
         let longestTask = 0;
         for (let index = 0; index < recentTasks.length; index += 1) {
@@ -1045,7 +1161,7 @@ window.__ModuleLoader__.load({
           worstFrame: Math.round(worstFrame),
           scrollWorst: Math.round(scrollWorst),
           inp: Math.round(inp),
-          cls: Math.round(clsTotal * 1000) / 1000,
+          cls: Math.round(clsMax * 1000) / 1000,
           history: recentWindows.slice(-30).map((entry) => entry.fps),
           longTaskCount: recentTasks.length,
           longestTask: Math.round(longestTask),
@@ -1056,20 +1172,23 @@ window.__ModuleLoader__.load({
           patch.heap = readHeap();
         }
         notify(patch);
-        // Keep sampling while the panel is open, otherwise schedule one short
-        // burst and let the frame loop park itself.
+        // Keep sampling while the panel is open. Without autoGuard an idle
+        // refresh gets one short burst. With autoGuard idle, bursts are owned
+        // by the probe schedule above, so this refresh must not restart one.
         if (heavy) {
           burstEnd = Infinity;
-        } else {
+          pumpFrames();
+        } else if (!guardOn) {
           burstEnd = now + IDLE_BURST_MS;
+          pumpFrames();
         }
-        pumpFrames();
       }
 
       function start() {
         if (running) return;
         running = true;
-        guard = currentOptions.autoGuard === true ? createGuardState(window.performance.now()) : null;
+        const now = window.performance.now();
+        guard = currentOptions.autoGuard === true ? createGuardState(now) : null;
         guardMode = 'normal';
         guardStage = 'normal';
         relief.restore();
@@ -1079,7 +1198,8 @@ window.__ModuleLoader__.load({
         framesInWindow = 0;
         worstInWindow = 0;
         lastIdleAt = -Infinity;
-        burstEnd = window.performance.now() + IDLE_BURST_MS;
+        burstEnd = now + IDLE_BURST_MS;
+        nextProbeAt = now + IDLE_SAMPLE_MS;
         lastScrollAt = -Infinity;
         scrollWorstInWindow = 0;
         frameHandle = window.requestAnimationFrame(onFrame);
@@ -1123,8 +1243,22 @@ window.__ModuleLoader__.load({
             // Keep only real interactions when the browser reports them; a
             // pointer move or a synthetic timing entry is not an interaction.
             if (entry.interactionId === undefined || entry.interactionId === 0) continue;
-            recentInteractions.push({ at: entry.startTime, duration: entry.duration });
-            while (recentInteractions.length > 200) recentInteractions.shift();
+            // One interaction can report several events (pointerup, click...).
+            // Its INP candidate is the slowest event, not their sum.
+            let interaction = null;
+            for (let index = 0; index < recentInteractions.length; index += 1) {
+              if (recentInteractions[index].id === entry.interactionId) {
+                interaction = recentInteractions[index];
+                break;
+              }
+            }
+            if (interaction) {
+              if (entry.duration > interaction.duration) interaction.duration = entry.duration;
+              if (entry.startTime > interaction.at) interaction.at = entry.startTime;
+            } else {
+              recentInteractions.push({ id: entry.interactionId, at: entry.startTime, duration: entry.duration });
+              while (recentInteractions.length > 200) recentInteractions.shift();
+            }
           }
         });
         addTypedObserver('layout-shift', {}, (entries) => {
@@ -1132,7 +1266,22 @@ window.__ModuleLoader__.load({
             const entry = entries[index];
             if (entry.entryType !== 'layout-shift' || entry.hadRecentInput) continue;
             if (!(entry.value > 0)) continue;
-            clsTotal += entry.value;
+            // Standard CLS session windows: shifts less than 1 s apart belong
+            // to the same burst, and a burst is capped at 5 s. Keep the worst
+            // burst ever seen instead of summing the whole page lifetime.
+            const at = entry.startTime;
+            if (
+              clsSession === 0
+              || at - clsLastShiftAt >= 1000
+              || at - clsWindowStart >= 5000
+            ) {
+              clsWindowStart = at;
+              clsSession = entry.value;
+            } else {
+              clsSession += entry.value;
+            }
+            clsLastShiftAt = at;
+            if (clsSession > clsMax) clsMax = clsSession;
           }
         });
         // Scroll jank attribution: remember when a scroll last happened, so the
@@ -1145,6 +1294,32 @@ window.__ModuleLoader__.load({
             lastScrollAt = window.performance.now();
           };
           window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+        }
+        // Hidden windows do not paint: cancel the current burst and reset any
+        // recovery streak immediately. On return, start one fresh probe.
+        if (typeof document.addEventListener === 'function') {
+          onVisibility = () => {
+            if (!running) return;
+            const at = window.performance.now();
+            if (document.visibilityState === 'hidden') {
+              if (frameHandle) {
+                window.cancelAnimationFrame(frameHandle);
+                frameHandle = 0;
+              }
+              framesInWindow = 0;
+              worstInWindow = 0;
+              scrollWorstInWindow = 0;
+              windowStart = 0;
+              lastFrameAt = 0;
+              if (guard) guard = guardStep(guard, null, at);
+            } else {
+              lastIdleAt = -Infinity;
+              nextProbeAt = at + IDLE_SAMPLE_MS;
+              burstEnd = at + IDLE_BURST_MS;
+              pumpFrames();
+            }
+          };
+          document.addEventListener('visibilitychange', onVisibility);
         }
       }
 
@@ -1172,6 +1347,11 @@ window.__ModuleLoader__.load({
           window.removeEventListener('scroll', onScroll, true);
           onScroll = null;
         }
+        if (onVisibility && typeof document.removeEventListener === 'function') {
+          document.removeEventListener('visibilitychange', onVisibility);
+          onVisibility = null;
+        }
+        nextProbeAt = Infinity;
         frameHandle = 0;
         ticker = 0;
         observer = null;
@@ -1202,12 +1382,14 @@ window.__ModuleLoader__.load({
           if (!running) return;
           if (enabled) {
             if (!guard) {
-              guard = createGuardState(window.performance.now());
+              const now = window.performance.now();
+              guard = createGuardState(now);
               guardMode = 'normal';
               guardStage = 'normal';
               relief.restore();
               applyGuardAttribute('normal');
-              burstEnd = Infinity;
+              burstEnd = heavyViews > 0 ? Infinity : now + IDLE_BURST_MS;
+              nextProbeAt = now + IDLE_SAMPLE_MS;
               lastIdleAt = -Infinity;
               pumpFrames();
             }
@@ -1223,6 +1405,7 @@ window.__ModuleLoader__.load({
               notify({ guard: 'normal' });
             }
             burstEnd = window.performance.now();
+            nextProbeAt = Infinity;
           }
         },
         setHeavy(active) {
@@ -1233,13 +1416,22 @@ window.__ModuleLoader__.load({
             // The panel just opened: resume the full frame readout immediately
             // instead of waiting for the next two-second tick.
             burstEnd = Infinity;
+            nextProbeAt = Infinity;
             lastIdleAt = -Infinity;
             pumpFrames();
           } else {
-            // The panel closed: stop needing a per-frame readout. If autoGuard
-            // is on its lightweight frame clock stays; otherwise the loop parks.
-            burstEnd = window.performance.now();
+            // The panel closed: stop needing a per-frame readout. autoGuard
+            // gets one short burst now and then returns to sparse probes.
+            const now = window.performance.now();
             lastIdleAt = -Infinity;
+            if (currentOptions.autoGuard === true && guard) {
+              burstEnd = now + IDLE_BURST_MS;
+              nextProbeAt = now + IDLE_SAMPLE_MS;
+              pumpFrames();
+            } else {
+              burstEnd = now;
+              nextProbeAt = Infinity;
+            }
           }
         },
         start,
@@ -1724,8 +1916,12 @@ window.__ModuleLoader__.load({
           guardMode !== 'normal'
             ? h('span', { className: 'dpk-pill-guard', 'aria-hidden': true }, t('pill.guard.' + guardMode))
             : null,
-          showValue ? h('span', { className: 'dpk-pill-value', 'aria-hidden': true }, String(fps)) : null,
-          showValue ? h('span', { className: 'dpk-pill-unit', 'aria-hidden': true }, 'fps') : null,
+          // Always mounted with a reserved width: inserting/removing the fps
+          // number and unit changed the pill's width at the 45/52 hysteresis
+          // edges and reflowed the composer controls around it.
+          h('span', { className: 'dpk-pill-metric', 'aria-hidden': true },
+            showValue ? h('span', { className: 'dpk-pill-value' }, String(fps)) : null,
+            showValue ? h('span', { className: 'dpk-pill-unit' }, 'fps') : null),
           level === 'warn' ? h('span', { className: 'dpk-dot', 'aria-hidden': true }) : null,
           stuttering ? h('span', { className: 'dpk-dot', 'data-kind': 'task', 'aria-hidden': true }) : null),
         open ? h(PerfPanel, {
@@ -1747,7 +1943,9 @@ window.__ModuleLoader__.load({
       '.dpk-pill-guard{font-weight:550}',
       '.dpk-pill[data-guard="calm"]{color:var(--dsw-alias-state-business-primary,#6ea8ff)}',
       '.dpk-pill[data-guard="focus"]{color:var(--dsw-alias-state-warn-primary,#e0a04a)}',
-      '.dpk-pill-unit{opacity:.7}',
+      '.dpk-pill-metric{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;flex:0 0 auto;width:calc(5ch + 5px);overflow:hidden;white-space:nowrap}',
+      '.dpk-pill-value{display:inline-block;min-width:2ch;text-align:right}',
+      '.dpk-pill-unit{display:inline-block;opacity:.7}',
       '.dpk-dot{width:5px;height:5px;border-radius:999px;background:var(--dsw-alias-state-warn-primary,#b45309);flex:0 0 auto;margin-left:1px}',
       '.dpk-dot[data-kind="task"]{background:var(--dsw-alias-label-tertiary,#8a8f98)}',
 
@@ -1829,9 +2027,14 @@ window.__ModuleLoader__.load({
       // wallpaper has been genuinely paused, remaining page CSS motion also
       // stops. Real-session A/B showed this cuts GPU process CPU by ~65% and
       // 3D engine time by ~57% versus pausing the wallpaper and ornaments alone.
-      // Spinners and streaming shimmer may therefore appear still; text output,
-      // controls and input still work. Removing motion restores their motion.
-      ':root[data-dsh-perf="1"][data-dsh-perf-motion="paused"] *,:root[data-dsh-perf="1"][data-dsh-perf-motion="paused"] *::before,:root[data-dsh-perf="1"][data-dsh-perf-motion="paused"] *::after{animation-play-state:paused!important;transition:none!important}',
+      // Progress, loading and streaming indicators are excluded: freezing a
+      // spinner makes a working app look hung. The :not(:is(... *)) form also
+      // exempts descendants of a busy/progress element, and since excluded
+      // elements never match the freeze rule their own computed motion (for
+      // example an intentionally paused animation) is left untouched.
+      ':root[data-dsh-perf="1"][data-dsh-perf-motion="paused"] :not(:is(progress, progress *, [role="progressbar"], [role="progressbar"] *, [aria-busy="true"], [aria-busy="true"] *, [data-shimmer-decoration], [data-shimmer-decoration] *, [class*="spinner" i], [class*="spinner" i] *, [class*="spin-" i], [class*="spin-" i] *, [class*="loading" i], [class*="loading" i] *, [class*="progress" i], [class*="progress" i] *, [class*="shimmer" i], [class*="shimmer" i] *, [class*="_running" i], [class*="_running" i] *)){animation-play-state:paused!important;transition:none!important}',
+      ':root[data-dsh-perf="1"][data-dsh-perf-motion="paused"] :not(:is(progress, progress *, [role="progressbar"], [role="progressbar"] *, [aria-busy="true"], [aria-busy="true"] *, [data-shimmer-decoration], [data-shimmer-decoration] *, [class*="spinner" i], [class*="spinner" i] *, [class*="spin-" i], [class*="spin-" i] *, [class*="loading" i], [class*="loading" i] *, [class*="progress" i], [class*="progress" i] *, [class*="shimmer" i], [class*="shimmer" i] *, [class*="_running" i], [class*="_running" i] *))::before{animation-play-state:paused!important;transition:none!important}',
+      ':root[data-dsh-perf="1"][data-dsh-perf-motion="paused"] :not(:is(progress, progress *, [role="progressbar"], [role="progressbar"] *, [aria-busy="true"], [aria-busy="true"] *, [data-shimmer-decoration], [data-shimmer-decoration] *, [class*="spinner" i], [class*="spinner" i] *, [class*="spin-" i], [class*="spin-" i] *, [class*="loading" i], [class*="loading" i] *, [class*="progress" i], [class*="progress" i] *, [class*="shimmer" i], [class*="shimmer" i] *, [class*="_running" i], [class*="_running" i] *))::after{animation-play-state:paused!important;transition:none!important}',
 
       // Stage 2 is applied by the relief controller rather than CSS: it first
       // blocks replay on that element instance, then calls the native pause()

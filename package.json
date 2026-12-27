@@ -1,6 +1,6 @@
 {
   "name": "dsh-perf-kit",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Reversible frontend relief for DeepSeek Harness: deferred layout for off-screen rows and Markdown blocks, live readouts, and tiered pausing of decorative motion and animated wallpaper during frame drops. Does not stop React from creating or retaining chat nodes.",
   "license": "MIT",
   "author": "netscapkdjfjjd",

@@ -493,7 +493,9 @@ const ornamentPauseRules = pausedRules.filter((rule) => !rule.includes('[data-ds
 const motionPauseRules = pausedRules.filter((rule) => rule.includes('[data-dsh-perf-motion='));
 check('light relief has one scoped pause rule for each decorative ornament', ornamentPauseRules.length === 2 && ornamentPauseRules.some((rule) => rule.includes('.dshwv-root')) && ornamentPauseRules.some((rule) => rule.includes('.we-pmx-sprop-inner')), ornamentPauseRules.length);
 check('light relief never pauses every animation on the page', ornamentPauseRules.every((rule) => (rule.includes('.dshwv-root') || rule.includes('.we-pmx-sprop-inner')) && !rule.includes('_2Bcuda') && !rule.includes('_0KdI3W') && rule.startsWith(':root[data-dsh-perf="1"]')), ornamentPauseRules.join('\n'));
-check('minimal relief has one explicit all-page motion freeze', motionPauseRules.length === 1 && motionPauseRules[0].startsWith(':root[data-dsh-perf="1"][data-dsh-perf-motion="paused"] *') && motionPauseRules[0].includes('*::before') && motionPauseRules[0].includes('*::after') && motionPauseRules[0].includes('animation-play-state:paused!important') && motionPauseRules[0].includes('transition:none!important'), motionPauseRules.join('\n'));
+const motionFreezeBase = motionPauseRules[0] ? motionPauseRules[0].slice(0, motionPauseRules[0].indexOf('{')) : '';
+check('minimal relief freezes page motion except progress indicators', motionPauseRules.length === 3 && motionFreezeBase.startsWith(':root[data-dsh-perf="1"][data-dsh-perf-motion="paused"] :not(:is(') && motionPauseRules.every((rule) => rule.includes('animation-play-state:paused!important') && rule.includes('transition:none!important') && rule.includes('[role="progressbar"]') && rule.includes('[aria-busy="true"]') && rule.includes('[data-shimmer-decoration]') && rule.includes('[class*="_running" i]')), motionPauseRules.join('\n'));
+check('minimal relief covers elements and both pseudo-elements', motionPauseRules.some((rule) => rule.startsWith(motionFreezeBase + '{')) && motionPauseRules.some((rule) => rule.startsWith(motionFreezeBase + '::before{')) && motionPauseRules.some((rule) => rule.startsWith(motionFreezeBase + '::after{')), motionPauseRules.join('\n'));
 check('minimal motion freeze is scoped to this plugin and cannot run in calm', motionPauseRules.every((rule) => rule.startsWith(':root[data-dsh-perf="1"][data-dsh-perf-motion="paused"]') && !rule.includes('data-dsh-perf-relief="decor"] *') && !rule.includes('_2Bcuda') && !rule.includes('_0KdI3W')), motionPauseRules.join('\n'));
 check('wallpaper hiding is not left to a CSS-only approximation', !css.includes('#dsh-wallpaper-engine-layer video'));
 check('light relief rules are gated on this plugin and its reversible controller', ornamentPauseRules.every((rule) => rule.startsWith(':root[data-dsh-perf="1"][data-dsh-perf-relief="decor"]')) && !css.includes('data-dsh-perf-guard="focus"] #dsh-wallpaper'));
@@ -704,7 +706,41 @@ const drive = (frames, step) => {
     pending.forEach((callback) => callback(clock));
   }
 };
-const cycle = (frames, step) => { drive(frames, step); tickNow(); return monitor.getSnapshot(); };
+// Simulate real time with a 500 ms sampler tick. Automatic relief only runs
+// bounded 300 ms frame probes every 2 s while idle, so tests must let time
+// pass (and the sampler tick) for those probes to fire.
+let nextTickAt = Infinity;
+const startClock = () => { nextTickAt = clock + 500; };
+const advance = (ms, step = 16.7) => {
+  const end = clock + ms;
+  while (clock < end - 1e-9) {
+    // Step to the next event instead of accumulating 16.7 ms repeatedly:
+    // float drift used to make a 2 s probe miss its own scheduled tick by
+    // ~1e-9 and slip a whole 500 ms sample later.
+    const next = Math.min(clock + step, nextTickAt, end);
+    clock = next;
+    while (nextTickAt <= clock + 1e-9) {
+      tickNow();
+      nextTickAt += 500;
+    }
+    const pending = rafQueue.splice(0, rafQueue.length);
+    pending.forEach((callback) => callback(clock));
+  }
+  return monitor.getSnapshot();
+};
+// Idle refreshes are published every two seconds, right after the probe
+// window that the sampler completed, so a notification marks a new window.
+let monitorNotifications = 0;
+monitor.subscribe(() => { monitorNotifications += 1; });
+const waitForWindow = (step, maxMs = 8000) => {
+  const before = monitorNotifications;
+  const end = clock + maxMs;
+  while (clock < end) {
+    const snap = advance(step, step);
+    if (monitorNotifications !== before) return snap;
+  }
+  throw new Error('no frame window measured within ' + maxMs + 'ms');
+};
 const renderOpenTree = () => {
   const saved = React.useState;
   let calls = 0;
@@ -723,20 +759,21 @@ fakeVideos = [autoVideo];
 monitor.stop();
 check('stopping the monitor releases any relief state', !attributes.has('data-dsh-perf-guard') && intervals.size === 0 && rafQueue.length === 0);
 monitor.start();
-check('autoGuard keeps one lightweight frame callback while idle', rafQueue.length === 1 && !attributes.has('data-dsh-perf-guard'), rafQueue.length);
+startClock();
+check('autoGuard starts with a bounded probe burst', rafQueue.length === 1 && !attributes.has('data-dsh-perf-guard'), rafQueue.length);
 const startedAt = clock;
 let guardSnap = monitor.getSnapshot();
-for (let index = 0; index < 3; index += 1) guardSnap = cycle(30, 16.7);
-check('healthy frames after warm-up leave relief off', clock - startedAt > 1500 && guardSnap.guard === 'normal' && !attributes.has('data-dsh-perf-guard') && rafQueue.length === 1, JSON.stringify({ elapsed: clock - startedAt, guard: guardSnap.guard, fps: guardSnap.fps, queue: rafQueue.length }));
-let lowSnap = cycle(10, 50);
-check('one slow window does not repaint or enter relief', lowSnap.guard === 'normal' && !attributes.has('data-dsh-perf-guard'), JSON.stringify({ guard: lowSnap.guard, fps: lowSnap.fps }));
-lowSnap = cycle(10, 50);
+guardSnap = advance(2500, 16.7);
+check('healthy frames after warm-up leave relief off and park the frame loop', clock - startedAt > 1500 && guardSnap.guard === 'normal' && !attributes.has('data-dsh-perf-guard') && guardSnap.fps >= 45 && rafQueue.length === 0, JSON.stringify({ elapsed: clock - startedAt, guard: guardSnap.guard, fps: guardSnap.fps, queue: rafQueue.length }));
+let lowSnap = waitForWindow(50);
+check('one slow probe window does not repaint or enter relief', lowSnap.guard === 'normal' && !attributes.has('data-dsh-perf-guard'), JSON.stringify({ guard: lowSnap.guard, fps: lowSnap.fps }));
+lowSnap = waitForWindow(50);
 check('two severe windows enter focus', lowSnap.guard === 'focus' && attributes.get('data-dsh-perf-guard') === 'focus', JSON.stringify({ guard: lowSnap.guard, attr: attributes.get('data-dsh-perf-guard') }));
 check('automatic focus truly pauses, hides and blocks the wallpaper', autoVideo.paused === true && autoVideo.pauseCalls === 1 && autoVideo.playCalls === 0 && autoVideo.style.getPropertyValue('display') === 'none' && autoVideo.style.getPropertyPriority('display') === 'important' && Object.prototype.hasOwnProperty.call(autoVideo, 'play') && attributes.get('data-dsh-perf-relief') === 'decor' && attributes.get('data-pmx-reduced-motion') === '1' && attributes.get('data-dsh-perf-motion') === 'paused' && playListeners().length === 1);
 check('automatic minimal relief freezes the page motion gate too', attributes.get('data-dsh-perf-motion') === 'paused' && attributes.get('data-dsh-perf-relief') === 'decor');
 autoVideo.play();
 check('the wallpaper plugin cannot auto-resume during automatic focus', autoVideo.paused === true && autoVideo.playCalls === 0 && autoVideo.pauseCalls === 1);
-check('relief changes only this plugin attribute and leaves the stylesheet intact', attributes.get('data-dsh-perf') === '1' && stylesheetTags.length === 1 && rafQueue.length === 1);
+check('relief changes only this plugin attribute and leaves the stylesheet intact', attributes.get('data-dsh-perf') === '1' && stylesheetTags.length === 1 && rafQueue.length === 0 && intervals.size >= 1);
 let reliefTree = renderOpenTree();
 let reliefText = textOf(reliefTree);
 check('open panel announces active relief while frames are low', reliefText.includes('locale:guard.focus'), reliefText.slice(0, 200));
@@ -751,17 +788,20 @@ reliefSwitch = guardSwitchOf(reliefTree);
 check('reopening shows the relief switch off', Boolean(reliefSwitch) && reliefSwitch.props['aria-checked'] === false);
 reliefSwitch.props.onClick();
 check('switching relief back on re-arms it without a stale mode', storedOptions().autoGuard === true && monitor.getSnapshot().guard === 'normal' && !attributes.has('data-dsh-perf-guard'), JSON.stringify({ saved: storedOptions(), guard: monitor.getSnapshot().guard }));
-for (let index = 0; index < 3; index += 1) cycle(30, 16.7);
-let rearmedSnap = cycle(10, 50);
+waitForWindow(16.7);
+let rearmedSnap = waitForWindow(50);
 check('re-armed guard observes the same slow windows', rearmedSnap.guard === 'normal');
-rearmedSnap = cycle(10, 50);
+rearmedSnap = waitForWindow(50);
 check('re-armed guard re-enters focus on the next severe window', rearmedSnap.guard === 'focus' && attributes.get('data-dsh-perf-guard') === 'focus', rearmedSnap.guard);
 check('re-entering focus pauses the restored wallpaper again', autoVideo.paused === true && autoVideo.pauseCalls === 2 && autoVideo.playCalls === 1 && autoVideo.style.getPropertyValue('display') === 'none');
 check('re-entering focus freezes page motion again', attributes.get('data-dsh-perf-motion') === 'paused' && attributes.get('data-dsh-perf-relief') === 'decor');
 const recoveryTrace = [];
-for (let index = 0; index < 24; index += 1) {
-  const healthySnap = cycle(30, 16.7);
-  recoveryTrace.push({ mode: healthySnap.guard, attr: attributes.get('data-dsh-perf-guard') || null, relief: attributes.get('data-dsh-perf-relief') || null, motion: attributes.get('data-dsh-perf-motion') || null, paused: autoVideo.paused, display: autoVideo.style.getPropertyValue('display') || '' });
+const recoveryEnd = clock + 30000;
+while (clock < recoveryEnd) {
+  const healthySnap = advance(16.7, 16.7);
+  const entry = { mode: healthySnap.guard, attr: attributes.get('data-dsh-perf-guard') || null, relief: attributes.get('data-dsh-perf-relief') || null, motion: attributes.get('data-dsh-perf-motion') || null, paused: autoVideo.paused, display: autoVideo.style.getPropertyValue('display') || '' };
+  const previous = recoveryTrace[recoveryTrace.length - 1];
+  if (!previous || previous.mode !== entry.mode || previous.attr !== entry.attr || previous.relief !== entry.relief || previous.motion !== entry.motion || previous.paused !== entry.paused || previous.display !== entry.display) recoveryTrace.push(entry);
   if (healthySnap.guard === 'normal') break;
 }
 const modeIndex = (mode) => recoveryTrace.findIndex((entry) => entry.mode === mode);
@@ -770,7 +810,7 @@ check('restoring trial publishes calm with only the wallpaper still held', modeI
 check('recovery resumes page motion before wallpaper playback', recoveryTrace.filter((entry) => entry.mode === 'restoring').every((entry) => entry.motion === null && entry.paused === true && entry.display === 'none') && recoveryTrace[modeIndex('normal')].motion === null && autoVideo.playCalls === 2, JSON.stringify(recoveryTrace));
 check('wallpaper stays genuinely paused through the restoring trial', recoveryTrace.filter((entry) => entry.mode === 'restoring').every((entry) => entry.paused === true && entry.display === 'none'), JSON.stringify(recoveryTrace));
 check('wallpaper resumes only once full recovery is reached', autoVideo.paused === false && autoVideo.playCalls === 2 && !Object.prototype.hasOwnProperty.call(autoVideo, 'play') && autoVideo.style.getPropertyValue('display') === 'inline' && playListeners().length === 0);
-check('recovery keeps a lightweight frame callback after returning to normal', rafQueue.length === 1 && intervals.size === 1, rafQueue.length);
+check('recovery parks the frame loop after returning to normal', rafQueue.length === 0 && intervals.size === 1, JSON.stringify({ queue: rafQueue.length, intervals: intervals.size }));
 fakeVideos = [];
 
 // --- idle behaviour with automatic relief deliberately off ----------------
